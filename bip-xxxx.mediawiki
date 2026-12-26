@@ -18,7 +18,7 @@
 This document proposes add support for two PQ (Post-Quantum) signature algorithms, SLH-DSA (SPHINCS+) and ML-DSA (CRYSTALS-Dilithium) via the addition of four Tapscript opcodes.
 These signature algorithms when used with P2TSH (Pay-to-Tapscript-Hash)  [https://github.com/bitcoin/bips/blob/master/bip-0360.mediawiki BIP 0360], would enable the creation and spending of signed Bitcoin transactions that are fully secure against Cryptanalytically-Relevant Quantum Computers (CRQCs).
 
-To accomplish this in a soft fork we redefine the opcodes OP_SUCCESS127, OP_SUCCESS128, OP_SUCCESS129,  OP_SUCCESS130 to OP_CHECKSIG_SLH, OP_CHECKSIGADD_SLH, OP_CHECKSIG_ML and OP_CHECKSIGADD_ML.
+To accomplish this in a soft fork we redefine the opcodes OP_SUCCESS127, OP_SUCCESS128, OP_SUCCESS129,  OP_SUCCESS131 to OP_CHECKSIG_SLH, OP_CHECKSIGADD_SLH, OP_CHECKSIG_ML and OP_CHECKSIGADD_ML.
 These new opcodes would only be available in Tapscript outputs.
 This soft fork would not alter pre-tapscript Bitcoin script.
 
@@ -133,7 +133,7 @@ To prevent OP_DUP from creating an 8 MB stack by duplicating stack elements larg
 Note this change to OP_DUP is not consensus critical and does not require any sort of fork. This is because currently there is no way to get a stack element larger than 520 bytes onto the stack so triggering this rule is currently impossible and would only matter if the stack element size limit was raised.
 
 As OP_DUP isn’t the only opcode which duplicates stack elements, we would also need to extend this to all opcodes that duplicate stack elements.
-The opcodes which must have a limitation added are: OP_DUP, OP_2DUP, OP_3DUP, OP_DUPIF, OP_TUCK and OP_OVER, OP_2OVER, OP_PICK, and OP_TUCK.
+The opcodes which must have a limitation added are: OP_DUP, OP_2DUP, OP_3DUP, OP_IFDUP, OP_OVER, OP_2OVER, OP_PICK, and OP_TUCK.
 
 ==== Public keys larger than 520 bytes ====
 
@@ -155,7 +155,7 @@ tapscript = [OP_PUSHDATA HASH256(expected_pubkey), OP_CHECKSIG_ML]
 </source>
 
 1. OP_PUSHDATA HASH256(expected_pubkey) updates the stack to [HASH256(expected_pubkey), pubkey||signature]
-2. OP_CHECKSIG_ML pops HASH256(expected_pubkey) and pubkey||signature, checks HASH256(expected_pubkey) == pubkey and verifies signature against pubkey.
+2. OP_CHECKSIG_ML pops HASH256(expected_pubkey) and pubkey||signature, checks HASH256(expected_pubkey) == HASH256(pubkey) and verifies signature against pubkey.
 
 This approach has four benefits: First, it does not necessitate altering OP_PUSHBYTES so that it can push objects larger than 520 bytes onto the stack.
 This allows us not to have to reason about any complex consequences of such a change. Second, it allows the large public keys used by ML-DSA to make use of the witness discount.
@@ -180,7 +180,7 @@ OP_CHECKSIGADD_SLH - OP_SUCCESS128
 
 ML_DSA
 OP_CHECKSIG_ML - OP_SUCCESS129
-OP_CHECKSIGADD_ML - OP_SUCCESS130
+OP_CHECKSIGADD_ML - OP_SUCCESS131
 
 
 TBD
@@ -192,17 +192,17 @@ These opcodes will be activated in tapscript. Any output that evaluates tapscrip
 
 == Security ==
 
-==== SHL-DSA ====
+==== SLH-DSA ====
 
-Generating a SHL-DSA signature is 111,490 times slower than generating a EdDSA signature. This makes SLH-DSA a poor fit for low latency use cases such as Lightning Network payments. Long term hardware support could greatly reduce this cost. As signature generation only happens on the client this computational cost does not impact the Bitcoin network.
+Generating a SLH-DSA signature is 111,490 times slower than generating a EdDSA signature. This makes SLH-DSA a poor fit for low latency use cases such as Lightning Network payments. Long term hardware support could greatly reduce this cost. As signature generation only happens on the client this computational cost does not impact the Bitcoin network.
 
-Verification of SHL-DSA requires ~36 times slower than EdDSA. However, SHL-DSA signatures are 120x larger than Schnorr signatures so SHL-DSA verification uses less computation per vbyte.
-As such SHL-DSA verification  does not represent a performance issue for the Bitcoin network. IF we allowed OP_DUP to duplicate stack elements larger than 520 bytes, this would become problematic as a SHL-DSA signature could be duplicated and verified multiple times at the fee cost of only one signature.
+Verification of SLH-DSA requires ~36 times slower than EdDSA. However, SLH-DSA signatures are 120x larger than Schnorr signatures so SLH-DSA verification uses less computation per vbyte.
+As such SLH-DSA verification  does not represent a performance issue for the Bitcoin network. IF we allowed OP_DUP to duplicate stack elements larger than 520 bytes, this would become problematic as a SLH-DSA signature could be duplicated and verified multiple times at the fee cost of only one signature.
 
 ==== ML-DSA  ====
 
 Generating a ML-DSA signature is 8 times slower than generating a EdDSA signature. This is unlikely to constrain use cases that are still fast enough to not be noticeable to users.
-This much more expensive signature generation time for ML-DSA when compared with SHL-DSA suggests ML-DSA is better suited for low-latency use cases such as mobile phone based Lightning Network payments.
+This much more expensive signature generation time for ML-DSA when compared with SLH-DSA suggests ML-DSA is better suited for low-latency use cases such as mobile phone based Lightning Network payments.
 
 Verification of ML-DSA is slightly faster than EdDSA and represents a modest performance improvement for  verifying ML-DSA signatures.
 Given that ML-DSA the compared public key + signatures are far larger than  Schnorr signatures, the computation per vbyte paid in fees makes ML-DSA much more efficient than 
@@ -219,7 +219,7 @@ Developers can choose to implement support for multiple algorithms in wallets an
 
 Older wallets and nodes that have not been made compatible with opcodes will treat them as OP_SUCCESSx opcodes.
 
-The opcodes added here will be fully compatible with tapscript and will be available in all P2TR and P2TSH.
+The opcodes added here will be fully compatible with tapscript and will be available in all P2TR and P2MR (BIP 360) outputs.
 
 == Test Vectors and Reference Code ==
 
