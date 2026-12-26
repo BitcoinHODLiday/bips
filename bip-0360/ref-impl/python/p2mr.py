@@ -64,7 +64,7 @@ def s2w(script: str) -> List[int]:
 
 def get_compact_size(n: int) -> bytes:
     """Get the compact size byte for given script"""
-    if not isinstance(n, int) or not (0 <= n <= MAX_COMPACT_SIZE):
+    if not isinstance(n, int) or isinstance(n, bool) or not (0 <= n <= MAX_COMPACT_SIZE):
         raise ValueError(
             "get_compact_size: out of bounds! must be 0 <= n <= 0xffffffffffffffff"
         )
@@ -86,8 +86,22 @@ def serialize_varbytes(b: bytes) -> bytes:
 #
 # P2MR-specific Functions
 #
+def _validate_leaf_version(fn_name: str, tapleaf_ver: int) -> None:
+    """Reject a leaf version that is not an even byte in [0x00, 0xfe] excluding 0x50 (BIP 341)."""
+    if not isinstance(tapleaf_ver, int) or isinstance(tapleaf_ver, bool):
+        raise ValueError(
+            f"{fn_name}: leafVersion must be an integer, got {tapleaf_ver!r}"
+        )
+    if not (0 <= tapleaf_ver <= 0xFE) or (tapleaf_ver & 1) or tapleaf_ver == 0x50:
+        raise ValueError(
+            f"{fn_name}: invalid leafVersion {tapleaf_ver:#x}; "
+            "must be an even integer in 0x00..0xfe excluding 0x50"
+        )
+
+
 def tapleaf_hash(script: bytes, tapleaf_ver: int = 0xc0) -> bytes:
     """Hash function for tree leaves. An empty script is a valid leaf (BIP 341)."""
+    _validate_leaf_version("tapleaf_hash", tapleaf_ver)
     leaf = bytes([tapleaf_ver & 0xfe]) + serialize_varbytes(script)
     return tagged_hash("TapLeaf", leaf)
 
@@ -141,32 +155,47 @@ def compute_control_block(path: int, tree: ScriptTree) -> bytes:
     When we encounter a branch at any depth `d` (steps from the root), we look at the bit
     `(path >> d) & 1` to decide whether to take the left or right branch.
     """
+    if not isinstance(path, int) or isinstance(path, bool) or path < 0:
+        raise ValueError(
+            f"compute_control_block: path must be a non-negative integer, got {path!r}"
+        )
     if isinstance(tree, dict):
+        if path != 0:
+            raise ValueError(
+                f"compute_control_block: path {path!r} has unused bits for depth-0 leaf"
+            )
+        _validate_leaf_version("compute_control_block", tree["leafVersion"])
         return bytes([tree["leafVersion"] | 1])
     if not (isinstance(tree, list) and len(tree) == 2):
         raise ValueError("compute_control_block: invalid tree node")
 
     control_block = b""
     depth = 0
+    remaining_path = path
 
     while isinstance(tree, list):
         if len(tree) != 2:
             raise ValueError(f"expected binary branch, got {len(tree)} children")
         depth += 1
-        sibling = tree[(path & 1) ^ 1]
-        tree = tree[(path & 1)]
+        sibling = tree[(remaining_path & 1) ^ 1]
+        tree = tree[(remaining_path & 1)]
         # Hash the sibling at its real depth, so that the same depth limit applies
         # as in compute_merkle_root(tree) for the whole tree.
         control_block = compute_merkle_root(sibling, depth) + control_block
-        path >>= 1
+        remaining_path >>= 1
 
     if not isinstance(tree, dict):
         raise ValueError("compute_control_block: path does not terminate at a leaf")
+    if remaining_path != 0:
+        raise ValueError(
+            f"compute_control_block: path {path!r} has unused high bits beyond depth {depth}"
+        )
     if len(control_block) > 32 * CONTROL_MAX_NODE_COUNT:
         raise ValueError(
             f"compute_control_block: {1 + len(control_block)} bytes exceeds the "
             f"consensus limit of 1 + 32 * {CONTROL_MAX_NODE_COUNT}"
         )
+    _validate_leaf_version("compute_control_block", tree["leafVersion"])
     return bytes([tree["leafVersion"] | 1]) + control_block
 
 
@@ -555,6 +584,46 @@ def negative_structure_tests() -> None:
     if walk_script_tree_paths(leaf_a, depth=CONTROL_MAX_NODE_COUNT) != [0]:
         raise SystemExit("FAILED: walk_script_tree_paths rejected a leaf at depth 128")
     passed += 1
+
+    # Invalid leaf versions must be rejected consistently across hashing and control block helpers.
+    for bad_ver in (-1, 0x50, 0xC1, 0xFF, 256, True, False, 0.5):
+        bad_leaf = {"leafVersion": bad_ver, "script": "51"}
+        for attempt in (
+            lambda v=bad_ver: tapleaf_hash(b"\x51", v),
+            lambda l=bad_leaf: compute_merkle_root(l),
+            lambda l=bad_leaf: collect_leaf_hashes(l),
+            lambda l=bad_leaf: compute_control_block(0, l),
+            lambda l=bad_leaf: compute_control_block(0, [l, leaf_b]),
+        ):
+            try:
+                attempt()
+                raise SystemExit(f"FAILED: invalid leafVersion {bad_ver!r} accepted")
+            except ValueError:
+                passed += 1
+
+    # Booleans must not be accepted as compact sizes.
+    for bad_n in (True, False):
+        try:
+            get_compact_size(bad_n)
+            raise SystemExit(f"FAILED: bool compact size {bad_n!r} accepted")
+        except ValueError:
+            passed += 1
+
+    # Invalid paths (negative, bool, or stray high bits) must be rejected by compute_control_block.
+    for target, bad_path in (
+        (leaf_a, -1),
+        (leaf_a, True),
+        (leaf_a, False),
+        (leaf_a, 1),
+        ([leaf_a, leaf_b], -1),
+        ([leaf_a, leaf_b], True),
+        ([leaf_a, leaf_b], 2),
+    ):
+        try:
+            compute_control_block(bad_path, target)
+            raise SystemExit(f"FAILED: invalid path {bad_path!r} accepted")
+        except ValueError:
+            passed += 1
 
     print(f"{passed}/{passed} negative structure tests passed.")
 
